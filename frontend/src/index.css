@@ -1,0 +1,68 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg-color: #f3f4f6;
+    --text-color: #111827;
+    --surface: rgba(255, 255, 255, 0.7);
+    --surface-border: rgba(0, 0, 0, 0.1);
+    --primary: #9d4edd;
+    --primary-light: #c77dff;
+    --primary-dark: #5a189a;
+    --secondary: #00f5d4;
+  }
+
+  .dark {
+    --bg-color: #0B0B0F;
+    --text-color: #ffffff;
+    --surface: rgba(255, 255, 255, 0.05);
+    --surface-border: rgba(255, 255, 255, 0.1);
+  }
+
+  body {
+    @apply bg-[var(--bg-color)] text-[var(--text-color)] antialiased selection:bg-primary selection:text-white transition-colors duration-300;
+    font-family: 'Inter', sans-serif;
+  }
+  
+  html[dir="rtl"] body {
+    font-family: 'Cairo', sans-serif;
+  }
+}
+
+@layer components {
+  .glass-panel {
+    @apply bg-[var(--surface)] backdrop-blur-md border border-[var(--surface-border)] rounded-2xl shadow-xl transition-colors duration-300;
+  }
+  
+  .glass-button {
+    @apply bg-primary/80 hover:bg-primary text-white backdrop-blur-md border border-primary-light/50 rounded-xl px-4 py-2 font-medium transition-all duration-300 shadow-[0_0_15px_rgba(157,78,221,0.3)] hover:shadow-[0_0_25px_rgba(157,78,221,0.6)];
+  }
+
+  .glass-button-secondary {
+    @apply bg-[var(--surface)] hover:bg-[var(--surface-border)] text-[var(--text-color)] backdrop-blur-md border border-[var(--surface-border)] rounded-xl px-4 py-2 font-medium transition-all duration-300;
+  }
+  
+  .glass-input {
+    @apply bg-[var(--surface)] backdrop-blur-sm border border-[var(--surface-border)] rounded-xl px-4 py-3 text-[var(--text-color)] focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all duration-300 w-full placeholder-gray-400;
+  }
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-surfaceBorder rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-primary/50;
+}
