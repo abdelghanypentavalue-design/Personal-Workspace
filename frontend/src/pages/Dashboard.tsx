@@ -6,7 +6,7 @@ import type { Task } from '../store/useTaskStore';
 import { CheckCircle2, Clock, TrendingUp, CalendarPlus, Play, SkipForward, Trophy, Edit2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useState } from 'react';
-import EditTaskModal from '../components/EditTaskModal.tsx';
+import EditTaskModal from '../components/EditTaskModal';
 import { minutesToHHMM } from '../lib/timeUtils';
 
 export default function Dashboard() {

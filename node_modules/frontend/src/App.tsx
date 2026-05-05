@@ -1,13 +1,13 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useEffect } from 'react';
-import Layout from './components/Layout.tsx';
-import Dashboard from './pages/Dashboard.tsx';
-import Login from './pages/Login.tsx';
-import DailySetup from './pages/DailySetup.tsx';
-import Reports from './pages/Reports.tsx';
-import Settings from './pages/Settings.tsx';
-import { useAuth } from './context/AuthContext.tsx';
-import { useAppStore } from './store/useAppStore.ts';
+import Layout from './components/Layout';
+import Dashboard from './pages/Dashboard';
+import Login from './pages/Login';
+import DailySetup from './pages/DailySetup';
+import Reports from './pages/Reports';
+import Settings from './pages/Settings';
+import { useAuth } from './context/AuthContext';
+import { useAppStore } from './store/useAppStore';
 
 function App() {
   const { session, loading } = useAuth();

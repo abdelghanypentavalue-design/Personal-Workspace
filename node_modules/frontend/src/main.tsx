@@ -1,11 +1,11 @@
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import App from './App.tsx'
+import App from './App'
 import './index.css'
-import './i18n.ts'
-import { useAppStore } from './store/useAppStore.ts'
-import { AuthProvider } from './context/AuthContext.tsx'
+import './i18n'
+import { useAppStore } from './store/useAppStore'
+import { AuthProvider } from './context/AuthContext'
 
 const RootWrapper = () => {
   const { theme, language } = useAppStore();

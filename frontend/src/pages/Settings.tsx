@@ -2,10 +2,10 @@ import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { useAppStore } from '../store/useAppStore.ts';
-import { useAuth } from '../context/AuthContext.tsx';
+import { useAppStore } from '../store/useAppStore';
+import { useAuth } from '../context/AuthContext';
 import { Sun, Moon, Globe, Bell, LogOut, User, Camera, Loader2 } from 'lucide-react';
-import { supabase, isFallbackMode } from '../lib/supabase.ts';
+import { supabase, isFallbackMode } from '../lib/supabase';
 
 export default function Settings() {
   const { t, i18n } = useTranslation();

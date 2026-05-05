@@ -5,10 +5,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, GripVertical, ArrowRight, Brain } from 'lucide-react';
 import { useTaskStore } from '../store/useTaskStore';
 import type { Task } from '../store/useTaskStore';
-import { prioritizeTasks, generateSchedule } from '../lib/aiEngine.ts';
+import { prioritizeTasks, generateSchedule } from '../lib/aiEngine';
 import { format } from 'date-fns';
-import { supabase, isFallbackMode } from '../lib/supabase.ts';
-import { hhmmToMinutes, isValidHHMM } from '../lib/timeUtils.ts';
+import { supabase, isFallbackMode } from '../lib/supabase';
+import { hhmmToMinutes, isValidHHMM } from '../lib/timeUtils';
 
 interface TaskInput {
   title: string;
