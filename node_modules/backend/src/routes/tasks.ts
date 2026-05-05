@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth, AuthRequest } from '../middleware/auth';
+import { requireAuth, AuthRequest } from '../middleware/auth.js';
 import { createClient } from '@supabase/supabase-js';
 
 const router = Router();
@@ -204,6 +204,36 @@ router.patch('/:id', requireAuth, async (req: AuthRequest, res) => {
   } catch (error: any) {
     console.error('Update task error:', error);
     res.status(500).json({ error: 'Failed to update task' });
+  }
+});
+
+router.delete('/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user.id;
+
+    // 1. Delete from task_schedule first (due to foreign key)
+    const { error: scheduleError } = await supabase
+      .from('task_schedule')
+      .delete()
+      .eq('task_id', id)
+      .eq('user_id', userId);
+
+    if (scheduleError) throw scheduleError;
+
+    // 2. Delete from tasks
+    const { error: taskError } = await supabase
+      .from('tasks')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', userId);
+
+    if (taskError) throw taskError;
+
+    res.json({ message: 'Task deleted successfully' });
+  } catch (error: any) {
+    console.error('Delete task error:', error);
+    res.status(500).json({ error: 'Failed to delete task' });
   }
 });
 

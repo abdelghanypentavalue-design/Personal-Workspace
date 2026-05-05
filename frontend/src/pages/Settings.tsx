@@ -1,19 +1,72 @@
+import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useAppStore } from '../store/useAppStore.ts';
 import { useAuth } from '../context/AuthContext.tsx';
-import { Sun, Moon, Globe, Bell, LogOut, User } from 'lucide-react';
+import { Sun, Moon, Globe, Bell, LogOut, User, Camera, Loader2 } from 'lucide-react';
+import { supabase, isFallbackMode } from '../lib/supabase.ts';
 
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { theme, language, setTheme, setLanguage } = useAppStore();
   const { user, signOut } = useAuth();
+  const [uploading, setUploading] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(user?.user_metadata?.avatar_url || null);
+  const [fullName, setFullName] = useState(user?.user_metadata?.full_name || user?.user_metadata?.name || '');
+
+  useEffect(() => {
+    if (user?.user_metadata?.avatar_url) {
+      setAvatarUrl(user.user_metadata.avatar_url);
+    }
+    if (user?.user_metadata?.full_name || user?.user_metadata?.name) {
+      setFullName(user.user_metadata.full_name || user.user_metadata.name);
+    }
+  }, [user]);
 
   const handleLogout = async () => {
     await signOut();
     navigate('/login', { replace: true });
+  };
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (isFallbackMode) {
+      alert(t('Avatar upload is disabled in demo mode.'));
+      return;
+    }
+
+    try {
+      setUploading(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return;
+
+      const formData = new FormData();
+      formData.append('avatar', file);
+
+      const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
+      const response = await fetch(`${backendUrl}/api/user/upload-avatar`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${session.access_token}`
+        },
+        body: formData
+      });
+
+      const data = await response.json();
+      if (data.avatarUrl) {
+        setAvatarUrl(data.avatarUrl);
+        // We don't necessarily need to reload, but Supabase auth state might be stale
+        // In a real app, we might want to refresh the session
+      }
+    } catch (err) {
+      console.error('Failed to upload avatar:', err);
+    } finally {
+      setUploading(false);
+    }
   };
 
   const handleLanguageChange = (lang: 'en' | 'ar') => {
@@ -48,13 +101,33 @@ export default function Settings() {
         <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
           <User size={20} className="text-primary-light" /> {t('Profile')}
         </h2>
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-full bg-primary/20 border border-primary/40 flex items-center justify-center text-2xl font-bold text-primary-light">
-            {user?.email?.[0]?.toUpperCase() || user?.phone?.[0] || '?'}
+        <div className="flex items-center gap-6">
+          <div className="relative group">
+            <div className="w-20 h-20 rounded-full bg-primary/20 border border-primary/40 flex items-center justify-center text-3xl font-bold text-primary-light overflow-hidden">
+              {avatarUrl ? (
+                <img 
+                  src={avatarUrl.startsWith('http') ? avatarUrl : `${import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000'}${avatarUrl}`} 
+                  alt="Profile" 
+                  className="w-full h-full object-cover" 
+                />
+              ) : (
+                fullName?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || user?.phone?.[0] || '?'
+              )}
+              {uploading && (
+                <div className="absolute inset-0 bg-background/60 flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 animate-spin text-primary-light" />
+                </div>
+              )}
+            </div>
+            <label className="absolute -bottom-1 -right-1 p-2 bg-surface border border-surfaceBorder rounded-full cursor-pointer hover:bg-primary/20 transition-colors shadow-lg group-hover:scale-110">
+              <Camera size={14} className="text-primary-light" />
+              <input type="file" className="hidden" accept="image/*" onChange={handleAvatarUpload} disabled={uploading} />
+            </label>
           </div>
           <div>
-            <p className="font-medium text-white">{user?.email || user?.phone || 'User'}</p>
-            <p className="text-sm text-gray-500">ID: {user?.id?.slice(0, 8) || '—'}...</p>
+            <p className="text-xl font-bold text-white">{fullName || user?.email || user?.phone || 'User'}</p>
+            <p className="text-sm text-gray-500">{user?.email || user?.phone}</p>
+            <p className="text-xs text-gray-600 mt-1">ID: {user?.id?.slice(0, 8) || '—'}...</p>
           </div>
         </div>
       </motion.div>

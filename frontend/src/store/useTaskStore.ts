@@ -35,6 +35,7 @@ interface TaskState {
   reorderTasks: (tasks: Task[]) => void;
   clearCurrentPlan: () => void;
   generateId: () => string;
+  removeTask: (taskId: string) => void;
 }
 
 export const useTaskStore = create<TaskState>()(
@@ -114,6 +115,26 @@ export const useTaskStore = create<TaskState>()(
       }),
 
       clearCurrentPlan: () => set({ currentPlan: null }),
+      
+      removeTask: (taskId) => set((state) => {
+        if (!state.currentPlan) return state;
+        const updatedTasks = state.currentPlan.tasks.filter(t => t.id !== taskId);
+        
+        // Recalculate score
+        const completed = updatedTasks.filter(t => t.isCompleted).length;
+        const score = updatedTasks.length > 0 ? Math.round((completed / updatedTasks.length) * 100) : 0;
+        
+        const updatedPlan = {
+          ...state.currentPlan,
+          tasks: updatedTasks,
+          productivityScore: score
+        };
+        
+        return {
+          currentPlan: updatedPlan,
+          plans: state.plans.map(p => p.date === updatedPlan.date ? updatedPlan : p)
+        };
+      }),
     }),
     { name: 'task-storage' }
   )

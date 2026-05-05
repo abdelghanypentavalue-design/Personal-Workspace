@@ -7,7 +7,7 @@ import { useTaskStore } from '../store/useTaskStore';
 import type { Task } from '../store/useTaskStore';
 import { prioritizeTasks, generateSchedule } from '../lib/aiEngine.ts';
 import { format } from 'date-fns';
-import { supabase } from '../lib/supabase.ts';
+import { supabase, isFallbackMode } from '../lib/supabase.ts';
 import { hhmmToMinutes, isValidHHMM } from '../lib/timeUtils.ts';
 
 interface TaskInput {
@@ -74,7 +74,7 @@ export default function DailySetup() {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token;
       
-      if (token) {
+      if (token && !isFallbackMode) {
         const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
         await fetch(`${backendUrl}/api/tasks/save-plan`, {
           method: 'POST',
