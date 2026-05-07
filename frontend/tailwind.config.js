@@ -11,14 +11,10 @@ export default {
         background: 'var(--bg-color)',
         surface: 'var(--surface)',
         surfaceBorder: 'var(--surface-border)',
-        primary: {
-          DEFAULT: '#9d4edd',
-          light: '#c77dff',
-          dark: '#5a189a',
-        },
-        secondary: {
-          DEFAULT: '#00f5d4',
-        },
+        primary: '#9d4edd',
+        'primary-light': '#c77dff',
+        'primary-dark': '#5a189a',
+        secondary: '#00f5d4',
       },
       fontFamily: {
         sans: ['Inter', 'sans-serif'],

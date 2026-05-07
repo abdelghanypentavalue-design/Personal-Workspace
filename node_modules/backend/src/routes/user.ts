@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { requireAuth, AuthRequest } from '../middleware/auth.js';
-import { createClient } from '@supabase/supabase-js';
+import { db, auth as firebaseAuth } from '../lib/firebase.js';
+import admin from 'firebase-admin';
 import multer from 'multer';
 import path from 'path';
 
 const router = Router();
-const supabase = createClient(process.env.SUPABASE_URL || '', process.env.SUPABASE_SERVICE_ROLE_KEY || '');
 
 // Multer storage configuration
 const storage = multer.diskStorage({
@@ -18,7 +18,7 @@ const storage = multer.diskStorage({
   }
 });
 
-const upload = multer({ 
+const upload = multer({
   storage,
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
   fileFilter: (req, file, cb) => {
@@ -40,12 +40,14 @@ router.post('/upload-avatar', requireAuth, upload.single('avatar'), async (req: 
     const userId = req.user.id;
     const avatarUrl = `/uploads/${req.file.filename}`;
 
-    // Update Supabase user metadata
-    const { data, error } = await supabase.auth.admin.updateUserById(userId, {
-      user_metadata: { avatar_url: avatarUrl }
-    });
+    if (!db || !firebaseAuth) return res.status(500).json({ error: 'Firebase services unavailable' });
 
-    if (error) throw error;
+    await firebaseAuth.updateUser(userId, { photoURL: avatarUrl });
+
+    await db.collection('profiles').doc(userId).set({
+      avatar_url: avatarUrl,
+      updated_at: new Date().toISOString()
+    }, { merge: true });
 
     res.json({ message: 'Avatar uploaded successfully', avatarUrl });
   } catch (error: any) {
@@ -60,20 +62,47 @@ router.patch('/update-name', requireAuth, async (req: AuthRequest, res) => {
     const { name } = req.body;
     const userId = req.user.id;
 
-    if (!name) {
-      return res.status(400).json({ error: 'Name is required' });
-    }
+    if (!name) return res.status(400).json({ error: 'Name is required' });
+    if (!db || !firebaseAuth) return res.status(500).json({ error: 'Firebase services unavailable' });
 
-    const { data, error } = await supabase.auth.admin.updateUserById(userId, {
-      user_metadata: { full_name: name }
-    });
+    await firebaseAuth.updateUser(userId, { displayName: name });
 
-    if (error) throw error;
+    await db.collection('profiles').doc(userId).set({
+      full_name: name,
+      updated_at: new Date().toISOString()
+    }, { merge: true });
 
     res.json({ message: 'Profile name updated successfully' });
   } catch (error: any) {
     console.error('Update name error:', error);
     res.status(500).json({ error: 'Failed to update name' });
+  }
+});
+
+// Save/update FCM push token for this device
+router.post('/fcm-token', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { fcmToken } = req.body;
+    const userId = req.user.id;
+
+    if (!fcmToken) return res.status(400).json({ error: 'FCM token is required' });
+    if (!db) return res.status(500).json({ error: 'Database not initialized' });
+
+    const profileRef = db.collection('profiles').doc(userId);
+
+    // Ensure profile document exists
+    await profileRef.set({ fcmTokens: [], updated_at: new Date().toISOString() }, { merge: true });
+
+    // Add token to array without duplicates using FieldValue.arrayUnion
+    await profileRef.update({
+      fcmTokens: admin.firestore.FieldValue.arrayUnion(fcmToken),
+      updated_at: new Date().toISOString()
+    });
+
+    res.json({ message: 'FCM token saved successfully' });
+  } catch (error: any) {
+    console.error('Save FCM token error:', error);
+    res.status(500).json({ error: 'Failed to save FCM token' });
   }
 });
 

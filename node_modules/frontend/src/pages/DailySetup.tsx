@@ -7,8 +7,10 @@ import { useTaskStore } from '../store/useTaskStore';
 import type { Task } from '../store/useTaskStore';
 import { prioritizeTasks, generateSchedule } from '../lib/aiEngine';
 import { format } from 'date-fns';
-import { supabase, isFallbackMode } from '../lib/supabase';
+import { useAuth } from '../context/AuthContext';
 import { hhmmToMinutes, isValidHHMM } from '../lib/timeUtils';
+import { isFirebaseFallback } from '../lib/firebase';
+
 
 interface TaskInput {
   title: string;
@@ -20,6 +22,7 @@ export default function DailySetup() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { setCurrentPlan } = useTaskStore();
+  const { token } = useAuth();
 
   const [step, setStep] = useState<'input' | 'review'>('input');
   const [startTime, setStartTime] = useState('10:00');
@@ -71,10 +74,7 @@ export default function DailySetup() {
     };
     
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
-      
-      if (token && !isFallbackMode) {
+      if (token && !isFirebaseFallback) {
         const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
         await fetch(`${backendUrl}/api/tasks/save-plan`, {
           method: 'POST',

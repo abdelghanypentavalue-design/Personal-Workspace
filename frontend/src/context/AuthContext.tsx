@@ -1,54 +1,67 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { supabase } from '../lib/supabase.ts';
-import type { AuthChangeEvent } from '@supabase/supabase-js';
-
-// Use inferred types from Supabase client instead of direct imports
-type SupabaseUser = Awaited<ReturnType<typeof supabase.auth.getUser>>['data']['user'];
-type SupabaseSession = Awaited<ReturnType<typeof supabase.auth.getSession>>['data']['session'];
+import { auth, isFirebaseFallback, mockUser } from '../lib/firebase';
+import { onAuthStateChanged, signOut as firebaseSignOut, type User } from 'firebase/auth';
 
 interface AuthContextType {
-  user: SupabaseUser;
-  session: SupabaseSession;
+  user: User | any | null;
+  token: string | null;
   loading: boolean;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
-  session: null,
+  token: null,
   loading: true,
   signOut: async () => {},
 });
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<SupabaseUser>(null);
-  const [session, setSession] = useState<SupabaseSession>(null);
+  const [user, setUser] = useState<User | any | null>(null);
+  const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session: s } }) => {
-      setSession(s);
-      setUser(s?.user ?? null);
+    if (isFirebaseFallback) {
+      // Mock login for demo mode
+      setUser(mockUser);
+      setToken('mock-token');
+      setLoading(false);
+      return;
+    }
+
+    if (!auth) {
+      setLoading(false);
+      return;
+    }
+
+    const unsubscribe = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      if (u) {
+        const t = await u.getIdToken();
+        setToken(t);
+      } else {
+        setToken(null);
+      }
       setLoading(false);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event: AuthChangeEvent, s) => {
-        setSession(s);
-        setUser(s?.user ?? null);
-        setLoading(false);
-      }
-    );
-
-    return () => subscription.unsubscribe();
+    return () => unsubscribe();
   }, []);
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    if (isFirebaseFallback) {
+      setUser(null);
+      setToken(null);
+      return;
+    }
+    if (auth) {
+      await firebaseSignOut(auth);
+    }
   };
 
   return (
-    <AuthContext.Provider value={{ user, session, loading, signOut }}>
+    <AuthContext.Provider value={{ user, token, loading, signOut }}>
       {children}
     </AuthContext.Provider>
   );

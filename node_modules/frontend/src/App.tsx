@@ -10,7 +10,7 @@ import { useAuth } from './context/AuthContext';
 import { useAppStore } from './store/useAppStore';
 
 function App() {
-  const { session, loading } = useAuth();
+  const { user, loading } = useAuth();
   const language = useAppStore(state => state.language);
   const theme = useAppStore(state => state.theme);
 
@@ -40,11 +40,11 @@ function App() {
       {/* Public Route */}
       <Route 
         path="/login" 
-        element={!session ? <Login /> : <Navigate to="/dashboard" replace />} 
+      element={!user ? <Login /> : <Navigate to="/dashboard" replace />} 
       />
       
       {/* Protected Routes */}
-      <Route element={session ? <Layout /> : <Navigate to="/login" replace />}>
+      <Route element={user ? <Layout /> : <Navigate to="/login" replace />}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/daily-setup" element={<DailySetup />} />

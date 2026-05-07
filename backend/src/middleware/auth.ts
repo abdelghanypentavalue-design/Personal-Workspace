@@ -1,10 +1,5 @@
 import { Request as ExpReq, Response as ExpRes, NextFunction as ExpNext } from 'express';
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseUrl = process.env.SUPABASE_URL || '';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-
-const supabase = createClient(supabaseUrl, supabaseServiceKey);
+import { auth as firebaseAuth } from '../lib/firebase.js';
 
 export interface AuthRequest extends ExpReq {
   user?: any;
@@ -19,16 +14,35 @@ export const requireAuth = async (req: AuthRequest, res: ExpRes, next: ExpNext) 
 
     const token = authHeader.split(' ')[1];
     
-    // Verify JWT using Supabase
-    const { data: { user }, error } = await supabase.auth.getUser(token);
-    
-    if (error || !user) {
-      return res.status(401).json({ error: 'Invalid token' });
+    if (firebaseAuth) {
+      // Full verification with Firebase Admin SDK
+      const decodedToken = await firebaseAuth.verifyIdToken(token);
+      if (!decodedToken) {
+        return res.status(401).json({ error: 'Invalid or expired token' });
+      }
+      req.user = {
+        id: decodedToken.uid,
+        email: decodedToken.email,
+        ...decodedToken
+      };
+    } else {
+      // Firebase Admin not initialized — decode JWT payload without verification
+      // This is a development fallback. For production, set FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY.
+      try {
+        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+        req.user = {
+          id: payload.user_id || payload.sub || 'anonymous',
+          email: payload.email || null,
+        };
+        console.warn('Auth: Firebase Admin not initialized. Using unverified token for user:', req.user.id);
+      } catch {
+        return res.status(401).json({ error: 'Invalid token format' });
+      }
     }
 
-    req.user = user;
     next();
-  } catch (error) {
-    res.status(500).json({ error: 'Internal server error during authentication' });
+  } catch (error: any) {
+    console.error('Auth Error:', error.message);
+    res.status(401).json({ error: 'Authentication failed' });
   }
 };

@@ -1,16 +1,54 @@
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import { useTaskStore } from '../store/useTaskStore';
-import { BarChart3, CheckCircle2, XCircle, Clock, TrendingUp } from 'lucide-react';
+import { BarChart3, CheckCircle2, XCircle, Clock, TrendingUp, Loader2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { minutesToHHMM } from '../lib/timeUtils';
+import { useState, useEffect } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { isFirebaseFallback } from '../lib/firebase';
 
 export default function Reports() {
   const { t } = useTranslation();
-  const { plans } = useTaskStore();
+  const { token } = useAuth();
+  const { plans, setPlans } = useTaskStore();
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const fetchHistory = async () => {
+      if (token && !isFirebaseFallback) {
+        setLoading(true);
+        try {
+          const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
+          const response = await fetch(`${backendUrl}/api/tasks/history`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+          if (response.ok) {
+            const history = await response.json();
+            setPlans(history);
+          }
+        } catch (err) {
+          console.error('Failed to fetch history:', err);
+        } finally {
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchHistory();
+  }, [token, setPlans]);
 
   // Sort plans newest first
   const sortedPlans = [...plans].sort((a, b) => b.date.localeCompare(a.date));
+
+  if (loading && plans.length === 0) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center space-y-4">
+        <Loader2 className="w-12 h-12 animate-spin text-primary-light" />
+        <p className="text-gray-400">{t('Loading reports...')}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-3xl mx-auto">

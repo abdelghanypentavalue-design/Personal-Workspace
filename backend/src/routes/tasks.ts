@@ -1,29 +1,23 @@
 import { Router } from 'express';
 import { requireAuth, AuthRequest } from '../middleware/auth.js';
-import { createClient } from '@supabase/supabase-js';
+import { db } from '../lib/firebase.js';
 
 const router = Router();
-const supabase = createClient(process.env.SUPABASE_URL || '', process.env.SUPABASE_SERVICE_ROLE_KEY || '');
 
 interface TaskInput {
   title: string;
   description?: string;
-  expected_duration_minutes: number;
+  expectedDuration: number;
 }
 
 // AI Prioritization Logic
 const calculatePriority = (tasks: TaskInput[]) => {
-  // A heuristic approach: Sort by a combination of shorter tasks having higher priority for quick wins, 
-  // and we'll just assign an arbitrary rank if there's no complex NLP needed.
-  // In a real scenario, this could hit an LLM API to score based on semantic importance.
   return tasks.map((task, index) => {
     let score = 100;
-    // Penalize very long tasks slightly to encourage momentum
-    if (task.expected_duration_minutes > 120) score -= 20;
-    else if (task.expected_duration_minutes < 30) score += 10;
-    
-    return { ...task, ai_priority_rank: score + index };
-  }).sort((a, b) => b.ai_priority_rank - a.ai_priority_rank);
+    if (task.expectedDuration > 120) score -= 20;
+    else if (task.expectedDuration < 30) score += 10;
+    return { ...task, aiPriorityRank: score + index };
+  }).sort((a, b) => b.aiPriorityRank - a.aiPriorityRank);
 };
 
 // Generate schedule
@@ -34,171 +28,147 @@ const generateSchedule = (tasks: any[], startTimeStr: string) => {
 
   return tasks.map(task => {
     const startTime = new Date(currentTime);
-    currentTime.setMinutes(currentTime.getMinutes() + task.expected_duration_minutes);
+    currentTime.setMinutes(currentTime.getMinutes() + task.expectedDuration);
     const endTime = new Date(currentTime);
-    
-    // Add a 10 minute break between tasks
-    currentTime.setMinutes(currentTime.getMinutes() + 10);
-    
+    currentTime.setMinutes(currentTime.getMinutes() + 10); // 10 min break
     return {
       ...task,
-      scheduled_start_time: startTime.toISOString(),
-      scheduled_end_time: endTime.toISOString()
+      scheduledStart: startTime.toISOString(),
+      scheduledEnd: endTime.toISOString()
     };
   });
 };
 
-router.post('/generate-plan', requireAuth, async (req: AuthRequest, res) => {
+router.get('/plan/:date', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { tasks, startTime, date } = req.body; // tasks: TaskInput[4]
+    const { date } = req.params;
     const userId = req.user.id;
 
-    if (!tasks || tasks.length !== 4) {
-      return res.status(400).json({ error: 'Exactly 4 tasks are required' });
+    if (!db) return res.status(404).json({ error: 'No plan found for this date' });
+
+    const plansSnapshot = await db.collection('daily_plans')
+      .where('user_id', '==', userId)
+      .where('date', '==', date)
+      .limit(1)
+      .get();
+
+    if (plansSnapshot.empty) {
+      return res.status(404).json({ error: 'No plan found for this date' });
     }
 
-    // 1. Analyze and prioritize tasks
-    const prioritizedTasks = calculatePriority(tasks);
-
-    // 2. Schedule time slots
-    const scheduledTasks = generateSchedule(prioritizedTasks, startTime);
-
-    // 3. Save to database (in a real app, wrap in a transaction)
-    // Create daily plan
-    const { data: planData, error: planError } = await supabase
-      .from('daily_plans')
-      .insert({ user_id: userId, date, start_time: startTime })
-      .select()
-      .single();
-
-    if (planError) throw planError;
-
-    // Save tasks
-    const tasksToInsert = scheduledTasks.map(t => ({
-      user_id: userId,
-      daily_plan_id: planData.id,
-      title: t.title,
-      description: t.description,
-      expected_duration_minutes: t.expected_duration_minutes,
-      ai_priority_rank: t.ai_priority_rank
-    }));
-
-    const { data: savedTasks, error: tasksError } = await supabase
-      .from('tasks')
-      .insert(tasksToInsert)
-      .select();
-
-    if (tasksError) throw tasksError;
-
-    // Save schedules
-    const schedulesToInsert = savedTasks.map((t: any, index: number) => ({
-      user_id: userId,
-      task_id: t.id,
-      scheduled_start_time: scheduledTasks[index].scheduled_start_time,
-      scheduled_end_time: scheduledTasks[index].scheduled_end_time
-    }));
-
-    const { error: scheduleError } = await supabase
-      .from('task_schedule')
-      .insert(schedulesToInsert);
-
-    if (scheduleError) throw scheduleError;
-
-    res.json({ message: 'Plan generated successfully', planId: planData.id, tasks: scheduledTasks });
+    const doc = plansSnapshot.docs[0];
+    res.json({ id: doc.id, ...doc.data() });
   } catch (error: any) {
-    console.error('Plan generation error:', error);
-    res.status(500).json({ error: 'Failed to generate plan' });
+    console.error('Fetch plan error:', error);
+    res.status(500).json({ error: 'Failed to fetch plan' });
+  }
+});
+
+router.get('/history', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const userId = req.user.id;
+
+    if (!db) return res.json([]);
+
+    const plansSnapshot = await db.collection('daily_plans')
+      .where('user_id', '==', userId)
+      .orderBy('date', 'desc')
+      .limit(30)
+      .get();
+
+    const history = plansSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    res.json(history);
+  } catch (error: any) {
+    console.error('Fetch history error:', error);
+    res.status(500).json({ error: 'Failed to fetch history' });
   }
 });
 
 router.post('/save-plan', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { plan } = req.body; // Expects a plan object matching DailyPlan structure
+    const { plan } = req.body;
     const userId = req.user.id;
 
     if (!plan || !plan.tasks || plan.tasks.length === 0) {
       return res.status(400).json({ error: 'Invalid plan data' });
     }
 
-    // 1. Save Daily Plan
-    const { data: planData, error: planError } = await supabase
-      .from('daily_plans')
-      .insert({ user_id: userId, date: plan.date, start_time: plan.startTime })
-      .select()
-      .single();
+    if (!db) return res.json({ message: 'Plan saved locally (database not connected)', planId: plan.id });
 
-    if (planError) throw planError;
+    // Use existing ID if provided, or find existing plan for this date
+    let planId = plan.id;
+    if (!planId) {
+      const existing = await db.collection('daily_plans')
+        .where('user_id', '==', userId)
+        .where('date', '==', plan.date)
+        .limit(1)
+        .get();
+      if (!existing.empty) {
+        planId = existing.docs[0].id;
+      }
+    }
 
-    // 2. Save Tasks
-    const tasksToInsert = plan.tasks.map((t: any) => ({
+    const planRef = planId ? db.collection('daily_plans').doc(planId) : db.collection('daily_plans').doc();
+    
+    await planRef.set({
       user_id: userId,
-      daily_plan_id: planData.id,
-      title: t.title,
-      description: t.description,
-      expected_duration_minutes: t.expectedDuration,
-      ai_priority_rank: t.aiPriorityRank
-    }));
+      date: plan.date,
+      startTime: plan.startTime,
+      tasks: plan.tasks.map((t: any) => ({
+        id: t.id || crypto.randomUUID(),
+        title: t.title,
+        description: t.description,
+        expectedDuration: t.expectedDuration,
+        aiPriorityRank: t.aiPriorityRank,
+        scheduledStart: t.scheduledStart,
+        scheduledEnd: t.scheduledEnd,
+        isCompleted: t.isCompleted || false,
+        isSkipped: t.isSkipped || false,
+        actualStart: t.actualStart || null,
+        actualEnd: t.actualEnd || null
+      })),
+      productivityScore: plan.productivityScore || 0,
+      created_at: new Date().toISOString()
+    }, { merge: true });
 
-    const { data: savedTasks, error: tasksError } = await supabase
-      .from('tasks')
-      .insert(tasksToInsert)
-      .select();
-
-    if (tasksError) throw tasksError;
-
-    // 3. Save Schedule
-    const schedulesToInsert = savedTasks.map((t: any, index: number) => ({
-      user_id: userId,
-      task_id: t.id,
-      scheduled_start_time: plan.tasks[index].scheduledStart,
-      scheduled_end_time: plan.tasks[index].scheduledEnd
-    }));
-
-    const { error: scheduleError } = await supabase
-      .from('task_schedule')
-      .insert(schedulesToInsert);
-
-    if (scheduleError) throw scheduleError;
-
-    res.json({ message: 'Plan saved successfully', planId: planData.id });
+    res.json({ message: 'Plan saved successfully', planId: planRef.id });
   } catch (error: any) {
     console.error('Save plan error:', error);
     res.status(500).json({ error: 'Failed to save plan' });
   }
 });
 
-router.patch('/:id', requireAuth, async (req: AuthRequest, res) => {
+// Update a specific task within a plan
+router.patch('/:planId/tasks/:taskIndex', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { id } = req.params;
-    const { title, description, expected_duration_minutes, scheduled_start_time, scheduled_end_time } = req.body;
+    const { planId, taskIndex } = req.params;
+    const updates = req.body;
     const userId = req.user.id;
 
-    // Update Task
-    const { error: taskError } = await supabase
-      .from('tasks')
-      .update({
-        title,
-        description,
-        expected_duration_minutes
-      })
-      .eq('id', id)
-      .eq('user_id', userId);
+    if (!db) return res.json({ message: 'Task updated locally (database not connected)' });
 
-    if (taskError) throw taskError;
+    const planRef = db.collection('daily_plans').doc(planId as string);
+    const doc = await planRef.get();
 
-    // Update Schedule if provided
-    if (scheduled_start_time || scheduled_end_time) {
-      const { error: scheduleError } = await supabase
-        .from('task_schedule')
-        .update({
-          scheduled_start_time,
-          scheduled_end_time
-        })
-        .eq('task_id', id)
-        .eq('user_id', userId);
-
-      if (scheduleError) throw scheduleError;
+    if (!doc.exists || doc.data()?.user_id !== userId) {
+      return res.status(404).json({ error: 'Plan not found' });
     }
+
+    const data = doc.data();
+    const tasks = data?.tasks || [];
+    const idx = parseInt(taskIndex as string);
+
+    if (isNaN(idx) || idx < 0 || idx >= tasks.length) {
+      return res.status(400).json({ error: 'Invalid task index' });
+    }
+
+    tasks[idx] = { ...tasks[idx], ...updates };
+
+    // Recalculate productivity score if completion changed
+    const completed = tasks.filter((t: any) => t.isCompleted).length;
+    const productivityScore = Math.round((completed / tasks.length) * 100);
+
+    await planRef.update({ tasks, productivityScore });
 
     res.json({ message: 'Task updated successfully' });
   } catch (error: any) {
@@ -207,33 +177,25 @@ router.patch('/:id', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-router.delete('/:id', requireAuth, async (req: AuthRequest, res) => {
+router.delete('/:planId', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { id } = req.params;
+    const { planId } = req.params;
     const userId = req.user.id;
 
-    // 1. Delete from task_schedule first (due to foreign key)
-    const { error: scheduleError } = await supabase
-      .from('task_schedule')
-      .delete()
-      .eq('task_id', id)
-      .eq('user_id', userId);
+    if (!db) return res.json({ message: 'Plan deleted locally (database not connected)' });
 
-    if (scheduleError) throw scheduleError;
+    const planRef = db.collection('daily_plans').doc(planId as string);
+    const doc = await planRef.get();
 
-    // 2. Delete from tasks
-    const { error: taskError } = await supabase
-      .from('tasks')
-      .delete()
-      .eq('id', id)
-      .eq('user_id', userId);
+    if (!doc.exists || doc.data()?.user_id !== userId) {
+      return res.status(404).json({ error: 'Plan not found' });
+    }
 
-    if (taskError) throw taskError;
-
-    res.json({ message: 'Task deleted successfully' });
+    await planRef.delete();
+    res.json({ message: 'Plan deleted successfully' });
   } catch (error: any) {
-    console.error('Delete task error:', error);
-    res.status(500).json({ error: 'Failed to delete task' });
+    console.error('Delete plan error:', error);
+    res.status(500).json({ error: 'Failed to delete plan' });
   }
 });
 

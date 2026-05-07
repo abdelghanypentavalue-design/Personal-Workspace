@@ -3,23 +3,52 @@ import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useTaskStore } from '../store/useTaskStore';
 import type { Task } from '../store/useTaskStore';
-import { CheckCircle2, Clock, TrendingUp, CalendarPlus, Play, SkipForward, Trophy, Edit2 } from 'lucide-react';
+import { CheckCircle2, Clock, TrendingUp, CalendarPlus, Play, SkipForward, Trophy, Edit2, Loader2 } from 'lucide-react';
 import { format } from 'date-fns';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import EditTaskModal from '../components/EditTaskModal';
 import { minutesToHHMM } from '../lib/timeUtils';
+import { useAuth } from '../context/AuthContext';
+import { isFirebaseFallback } from '../lib/firebase';
 
 export default function Dashboard() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { currentPlan, completeTask, skipTask, startTask } = useTaskStore();
+  const { token } = useAuth();
+  const { currentPlan, setCurrentPlan, completeTask, skipTask, startTask } = useTaskStore();
+  const [fetching, setFetching] = useState(false);
 
   const today = format(new Date(), 'yyyy-MM-dd');
   const hasPlanToday = currentPlan && currentPlan.date === today;
-  const tasks = hasPlanToday ? currentPlan.tasks : [];
+
+  useEffect(() => {
+    const fetchTodayPlan = async () => {
+      if (token && !hasPlanToday && !isFirebaseFallback) {
+        setFetching(true);
+        try {
+          const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
+          const response = await fetch(`${backendUrl}/api/tasks/plan/${today}`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+          if (response.ok) {
+            const plan = await response.json();
+            setCurrentPlan(plan);
+          }
+        } catch (err) {
+          console.error('Failed to fetch today\'s plan:', err);
+        } finally {
+          setFetching(false);
+        }
+      }
+    };
+
+    fetchTodayPlan();
+  }, [token, today, hasPlanToday, setCurrentPlan]);
+
+  const tasks = hasPlanToday ? currentPlan!.tasks : [];
   const completedCount = tasks.filter(t => t.isCompleted).length;
   const remainingCount = tasks.filter(t => !t.isCompleted && !t.isSkipped).length;
-  const score = hasPlanToday ? currentPlan.productivityScore : 0;
+  const score = hasPlanToday ? currentPlan!.productivityScore : 0;
 
   const currentTask = tasks.find(t => !t.isCompleted && !t.isSkipped);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -29,6 +58,15 @@ export default function Dashboard() {
     { label: t('Tasks Remaining'), value: remainingCount.toString(), icon: Clock, color: 'text-yellow-400' },
     { label: t('Productivity Score'), value: `${score}%`, icon: TrendingUp, color: 'text-primary-light' },
   ];
+
+  if (fetching && !hasPlanToday) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center space-y-4">
+        <Loader2 className="w-12 h-12 animate-spin text-primary-light" />
+        <p className="text-gray-400">{t('Syncing your plan...')}</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

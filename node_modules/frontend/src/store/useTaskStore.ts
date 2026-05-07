@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { auth as firebaseAuth, isFirebaseFallback } from '../lib/firebase';
 
 export interface Task {
   id: string;
@@ -29,22 +30,47 @@ interface TaskState {
   plans: DailyPlan[];
   setCurrentPlan: (plan: DailyPlan) => void;
   updateTask: (taskId: string, updates: Partial<Task>) => void;
-  completeTask: (taskId: string) => void;
-  skipTask: (taskId: string) => void;
-  startTask: (taskId: string) => void;
+  completeTask: (taskId: string) => Promise<void>;
+  skipTask: (taskId: string) => Promise<void>;
+  startTask: (taskId: string) => Promise<void>;
   reorderTasks: (tasks: Task[]) => void;
   clearCurrentPlan: () => void;
   generateId: () => string;
   removeTask: (taskId: string) => void;
+  setPlans: (plans: DailyPlan[]) => void;
 }
+
+const syncTaskUpdate = async (planId: string, taskIndex: number, updates: any) => {
+  if (isFirebaseFallback) return;
+  
+  try {
+    const user = firebaseAuth?.currentUser;
+    if (!user) return;
+    const token = await user.getIdToken();
+    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
+    
+    await fetch(`${backendUrl}/api/tasks/${planId}/tasks/${taskIndex}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify(updates)
+    });
+  } catch (err) {
+    console.error('Failed to sync task update:', err);
+  }
+};
 
 export const useTaskStore = create<TaskState>()(
   persist(
-    (set, _get) => ({
+    (set, get) => ({
       currentPlan: null,
       plans: [],
 
       generateId: () => crypto.randomUUID(),
+
+      setPlans: (plans) => set({ plans }),
 
       setCurrentPlan: (plan) => set((state) => ({
         currentPlan: plan,
@@ -63,56 +89,117 @@ export const useTaskStore = create<TaskState>()(
         };
       }),
 
-      completeTask: (taskId) => set((state) => {
-        if (!state.currentPlan) return state;
-        const updatedTasks = state.currentPlan.tasks.map(t =>
-          t.id === taskId
-            ? { ...t, isCompleted: true, actualEnd: new Date().toISOString() }
-            : t
-        );
-        const completed = updatedTasks.filter(t => t.isCompleted).length;
-        const score = Math.round((completed / updatedTasks.length) * 100);
-        const updatedPlan = {
-          ...state.currentPlan,
-          tasks: updatedTasks,
-          productivityScore: score
-        };
-        return {
-          currentPlan: updatedPlan,
-          plans: state.plans.map(p => p.date === updatedPlan.date ? updatedPlan : p)
-        };
-      }),
+      completeTask: async (taskId) => {
+        const state = get();
+        if (!state.currentPlan) return;
 
-      skipTask: (taskId) => set((state) => {
-        if (!state.currentPlan) return state;
-        return {
-          currentPlan: {
+        const taskIndex = state.currentPlan.tasks.findIndex(t => t.id === taskId);
+        if (taskIndex === -1) return;
+
+        const updates = { isCompleted: true, actualEnd: new Date().toISOString() };
+        
+        set((state) => {
+          if (!state.currentPlan) return state;
+          const updatedTasks = state.currentPlan.tasks.map(t =>
+            t.id === taskId ? { ...t, ...updates } : t
+          );
+          const completed = updatedTasks.filter(t => t.isCompleted).length;
+          const score = Math.round((completed / updatedTasks.length) * 100);
+          const updatedPlan = {
             ...state.currentPlan,
-            tasks: state.currentPlan.tasks.map(t =>
-              t.id === taskId ? { ...t, isSkipped: true } : t
-            )
-          }
-        };
-      }),
+            tasks: updatedTasks,
+            productivityScore: score
+          };
+          return {
+            currentPlan: updatedPlan,
+            plans: state.plans.map(p => p.date === updatedPlan.date ? updatedPlan : p)
+          };
+        });
 
-      startTask: (taskId) => set((state) => {
-        if (!state.currentPlan) return state;
-        return {
-          currentPlan: {
-            ...state.currentPlan,
-            tasks: state.currentPlan.tasks.map(t =>
-              t.id === taskId ? { ...t, actualStart: new Date().toISOString() } : t
-            )
-          }
-        };
-      }),
+        await syncTaskUpdate(state.currentPlan.id, taskIndex, updates);
+      },
 
-      reorderTasks: (tasks) => set((state) => {
-        if (!state.currentPlan) return state;
-        return {
-          currentPlan: { ...state.currentPlan, tasks }
-        };
-      }),
+      skipTask: async (taskId) => {
+        const state = get();
+        if (!state.currentPlan) return;
+
+        const taskIndex = state.currentPlan.tasks.findIndex(t => t.id === taskId);
+        if (taskIndex === -1) return;
+
+        const updates = { isSkipped: true };
+
+        set((state) => {
+          if (!state.currentPlan) return state;
+          return {
+            currentPlan: {
+              ...state.currentPlan,
+              tasks: state.currentPlan.tasks.map(t =>
+                t.id === taskId ? { ...t, ...updates } : t
+              )
+            }
+          };
+        });
+
+        await syncTaskUpdate(state.currentPlan.id, taskIndex, updates);
+      },
+
+      startTask: async (taskId) => {
+        const state = get();
+        if (!state.currentPlan) return;
+
+        const taskIndex = state.currentPlan.tasks.findIndex(t => t.id === taskId);
+        if (taskIndex === -1) return;
+
+        const updates = { actualStart: new Date().toISOString() };
+
+        set((state) => {
+          if (!state.currentPlan) return state;
+          return {
+            currentPlan: {
+              ...state.currentPlan,
+              tasks: state.currentPlan.tasks.map(t =>
+                t.id === taskId ? { ...t, ...updates } : t
+              )
+            }
+          };
+        });
+
+        await syncTaskUpdate(state.currentPlan.id, taskIndex, updates);
+      },
+
+      reorderTasks: (tasks) => {
+        set((state) => {
+          if (!state.currentPlan) return state;
+          return {
+            currentPlan: { ...state.currentPlan, tasks }
+          };
+        });
+
+        if (isFirebaseFallback) return;
+
+        const state = get();
+        if (state.currentPlan) {
+          (async () => {
+            try {
+              const user = firebaseAuth?.currentUser;
+              if (!user) return;
+              const token = await user.getIdToken();
+              const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
+              
+              await fetch(`${backendUrl}/api/tasks/save-plan`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({ plan: state.currentPlan })
+              });
+            } catch (err) {
+              console.error('Failed to sync reordered tasks:', err);
+            }
+          })();
+        }
+      },
 
       clearCurrentPlan: () => set({ currentPlan: null }),
       

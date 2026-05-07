@@ -6,23 +6,22 @@ import dotenv from 'dotenv';
 import cron from 'node-cron';
 import compression from 'compression';
 import rateLimit from 'express-rate-limit';
-import { createClient } from '@supabase/supabase-js';
 import path from 'path';
 import taskRoutes from './routes/tasks.js';
 import userRoutes from './routes/user.js';
 import { sendTaskEmail, sendTaskSMS } from './lib/notifier.js';
+import { db, auth } from './lib/firebase.js';
+import admin from './lib/firebase.js';
 
 dotenv.config();
-
-const supabase = createClient(process.env.SUPABASE_URL || '', process.env.SUPABASE_SERVICE_ROLE_KEY || '');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 // Rate limiting
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Limit each IP to 100 requests per windowMs
+  windowMs: 15 * 60 * 1000,
+  max: 100,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later.' }
@@ -61,57 +60,139 @@ app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
 
-// Run every minute to check for tasks starting/ending
+// ─── CRON JOB: every minute check for tasks starting/ending ──────────────────
 cron.schedule('* * * * *', async () => {
-  console.log('Checking for tasks to notify...');
+  if (!db || !auth) return;
+
   const now = new Date();
   const oneMinuteLater = new Date(now.getTime() + 60000);
+  const dateStr = now.toISOString().split('T')[0];
 
   try {
-    // 1. Fetch upcoming tasks starting in the next minute
-    const { data: startingTasks, error: startError } = await supabase
-      .from('task_schedule')
-      .select('*, tasks(*), daily_plans(*)')
-      .gte('scheduled_start_time', now.toISOString())
-      .lt('scheduled_start_time', oneMinuteLater.toISOString());
+    const plansSnapshot = await db.collection('daily_plans')
+      .where('date', '==', dateStr)
+      .get();
 
-    if (startError) throw startError;
+    for (const doc of plansSnapshot.docs) {
+      const plan = doc.data();
+      const userId = plan.user_id;
+      const tasks = plan.tasks || [];
 
-    // 2. Fetch tasks ending in the next minute
-    const { data: endingTasks, error: endError } = await supabase
-      .from('task_schedule')
-      .select('*, tasks(*), daily_plans(*)')
-      .gte('scheduled_end_time', now.toISOString())
-      .lt('scheduled_end_time', oneMinuteLater.toISOString());
+      for (const task of tasks) {
+        if (task.isCompleted || task.isSkipped) continue;
 
-    if (endError) throw endError;
+        const startTime = new Date(task.scheduledStart);
+        const endTime   = new Date(task.scheduledEnd);
 
-    const processNotifications = async (tasks: any[], type: 'starts' | 'ends') => {
-      for (const entry of tasks) {
-        const userId = entry.user_id;
-        const taskName = entry.tasks.title;
-        const timeStr = type === 'starts' ? entry.scheduled_start_time : entry.scheduled_end_time;
-
-        // Fetch user auth info to get provider and email/phone
-        const { data: { user }, error: userError } = await supabase.auth.admin.getUserById(userId);
-        if (userError || !user) continue;
-
-        const provider = user.app_metadata.provider;
-
-        if (provider === 'google' && user.email && type === 'starts') {
-          // Send Email only for start
-          await sendTaskEmail(user.email, taskName, timeStr);
-        } else if (provider === 'phone' && user.phone) {
-          // Send SMS for both start and end
-          await sendTaskSMS(user.phone, taskName, type === 'starts' ? 'starts' : 'ends', timeStr);
+        if (startTime >= now && startTime < oneMinuteLater) {
+          await processNotification(userId, task.title, task.scheduledStart, 'starts');
+        }
+        if (endTime >= now && endTime < oneMinuteLater) {
+          await processNotification(userId, task.title, task.scheduledEnd, 'ends');
         }
       }
-    };
-
-    if (startingTasks) await processNotifications(startingTasks, 'starts');
-    if (endingTasks) await processNotifications(endingTasks, 'ends');
-
+    }
   } catch (error) {
     console.error('Notification cron error:', error);
   }
 });
+
+// ─── Push notification helper ─────────────────────────────────────────────────
+const processNotification = async (
+  userId: string,
+  taskName: string,
+  timeStr: string,
+  type: 'starts' | 'ends'
+) => {
+  try {
+    if (!auth || !db) return;
+
+    const userRecord = await auth.getUser(userId);
+    const title = type === 'starts' ? `⏰ Task Starting Now` : `✅ Task Ending Soon`;
+    const body  = type === 'starts'
+      ? `"${taskName}" is starting now. Stay focused!`
+      : `"${taskName}" is ending soon. Wrap up!`;
+
+    // 1. FCM Push Notification (mobile/background)
+    try {
+      const profileDoc = await db.collection('profiles').doc(userId).get();
+      const fcmTokens: string[] = profileDoc.exists ? (profileDoc.data()?.fcmTokens || []) : [];
+
+      if (fcmTokens.length > 0 && admin.apps.length) {
+        const messaging = admin.messaging();
+        const validTokens: string[] = [];
+        const invalidTokens: string[] = [];
+
+        await Promise.allSettled(
+          fcmTokens.map(async (fcmToken) => {
+            try {
+              await messaging.send({
+                token: fcmToken,
+                notification: { title, body },
+                data: { taskName, type, time: timeStr },
+                webpush: {
+                  notification: {
+                    title,
+                    body,
+                    icon: '/pwa-192x192.png',
+                    badge: '/pwa-192x192.png',
+                    vibrate: [200, 100, 200],
+                    requireInteraction: true,
+                    actions: [{ action: 'open', title: 'Open App' }]
+                  },
+                  fcmOptions: { link: '/dashboard' }
+                },
+                android: {
+                  notification: {
+                    title,
+                    body,
+                    icon: 'notification_icon',
+                    color: '#6366f1',
+                    priority: 'high',
+                    channelId: 'task_reminders'
+                  },
+                  priority: 'high'
+                }
+              });
+              validTokens.push(fcmToken);
+            } catch (err: any) {
+              // Remove expired/invalid tokens
+              if (err.code === 'messaging/registration-token-not-registered' ||
+                  err.code === 'messaging/invalid-registration-token') {
+                invalidTokens.push(fcmToken);
+              }
+            }
+          })
+        );
+
+        // Clean up invalid tokens from Firestore
+        if (invalidTokens.length > 0) {
+          await db.collection('profiles').doc(userId).update({
+            fcmTokens: admin.firestore.FieldValue.arrayRemove(...invalidTokens)
+          });
+        }
+
+        console.log(`FCM sent to ${validTokens.length} devices for user ${userId}`);
+      }
+    } catch (fcmError) {
+      console.error('FCM send error:', fcmError);
+    }
+
+    // 2. Email fallback (Google login users)
+    if (userRecord.email && type === 'starts') {
+      await sendTaskEmail(userRecord.email, taskName, timeStr);
+    }
+
+    // 3. SMS fallback (phone login users)
+    if (userRecord.phoneNumber) {
+      await sendTaskSMS(
+        userRecord.phoneNumber,
+        taskName,
+        type === 'starts' ? 'starts' : 'ends',
+        timeStr
+      );
+    }
+  } catch (error) {
+    console.error(`Failed to process notification for user ${userId}:`, error);
+  }
+};
