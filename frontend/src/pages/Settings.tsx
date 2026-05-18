@@ -8,6 +8,54 @@ import { messaging, isFirebaseFallback } from '../lib/firebase';
 import { getToken } from 'firebase/messaging';
 import { Sun, Moon, Globe, Bell, LogOut, User, Camera, Loader2, CheckCircle2, XCircle } from 'lucide-react';
 
+const compressImage = (file: File, maxWidth = 300, maxHeight = 300, quality = 0.85): Promise<Blob> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new Image();
+      img.src = event.target?.result as string;
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let width = img.width;
+        let height = img.height;
+
+        // Scale maintaining aspect ratio
+        if (width > height) {
+          if (width > maxWidth) {
+            height = Math.round((height * maxWidth) / width);
+            width = maxWidth;
+          }
+        } else {
+          if (height > maxHeight) {
+            width = Math.round((width * maxHeight) / height);
+            height = maxHeight;
+          }
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob((blob) => {
+          if (blob) {
+            resolve(blob);
+          } else {
+            resolve(file);
+          }
+        }, 'image/jpeg', quality);
+      };
+      img.onerror = (err) => reject(err);
+    };
+    reader.onerror = (err) => reject(err);
+  });
+};
+
 export default function Settings() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -50,8 +98,15 @@ export default function Settings() {
         setUploadError(t('You must be logged in to upload a photo.'));
         return;
       }
+
+      // High-performance image compression before uploading
+      const compressedBlob = await compressImage(file).catch((err) => {
+        console.warn('Frontend image compression failed, falling back to original:', err);
+        return file;
+      });
+
       const formData = new FormData();
-      formData.append('avatar', file);
+      formData.append('avatar', compressedBlob, 'avatar.jpg');
       const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
       const response = await fetch(`${backendUrl}/api/user/upload-avatar`, {
         method: 'POST',
@@ -163,13 +218,13 @@ export default function Settings() {
           <User size={20} className="text-primary-light" /> {t('Profile')}
         </h2>
         <div className="flex items-center gap-6">
-          <div className="relative group">
-            <div className="w-20 h-20 rounded-full bg-primary/20 border border-primary/40 flex items-center justify-center text-3xl font-bold text-primary-light overflow-hidden">
+          <div className="relative group shrink-0">
+            <div className="w-20 h-20 rounded-full bg-primary/20 border border-primary/40 flex items-center justify-center text-3xl font-bold text-primary-light overflow-hidden shrink-0">
               {avatarUrl ? (
                 <img
                   src={avatarUrl.startsWith('http') ? avatarUrl : `${import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000'}${avatarUrl}`}
                   alt="Profile"
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover shrink-0"
                 />
               ) : (
                 fullName?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || '?'

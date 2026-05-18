@@ -9,7 +9,6 @@ import { prioritizeTasks, generateSchedule } from '../lib/aiEngine';
 import { format } from 'date-fns';
 import { useAuth } from '../context/AuthContext';
 import { hhmmToMinutes, isValidHHMM } from '../lib/timeUtils';
-import { isFirebaseFallback } from '../lib/firebase';
 
 
 interface TaskInput {
@@ -74,7 +73,7 @@ export default function DailySetup() {
     };
     
     try {
-      if (token && !isFirebaseFallback) {
+      if (token) {
         const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
         await fetch(`${backendUrl}/api/tasks/save-plan`, {
           method: 'POST',
@@ -152,7 +151,7 @@ export default function DailySetup() {
                 <label className="text-gray-300 text-sm">{t('When do you want to start?')}</label>
                 <input
                   type="time"
-                  className="glass-input !w-40"
+                  className="glass-input !w-40 [color-scheme:light] dark:[color-scheme:dark]"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
                 />

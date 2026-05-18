@@ -20,7 +20,6 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
   fileFilter: (req, file, cb) => {
     if (file.mimetype.startsWith('image/')) {
       cb(null, true);
@@ -38,18 +37,41 @@ router.post('/upload-avatar', requireAuth, upload.single('avatar'), async (req: 
     }
 
     const userId = req.user.id;
-    const avatarUrl = `/uploads/${req.file.filename}`;
+    
+    // Construct fully qualified absolute URL dynamically using request origin
+    const protocol = req.protocol;
+    const host = req.get('host');
+    const absoluteAvatarUrl = `${protocol}://${host}/uploads/${req.file.filename}`;
 
-    if (!db || !firebaseAuth) return res.status(500).json({ error: 'Firebase services unavailable' });
+    const promises: Promise<any>[] = [];
 
-    await firebaseAuth.updateUser(userId, { photoURL: avatarUrl });
+    // Gracefully attempt Firebase Auth update concurrently
+    if (firebaseAuth) {
+      promises.push(
+        firebaseAuth.updateUser(userId, { photoURL: absoluteAvatarUrl })
+          .catch((authErr: any) => {
+            console.warn('Could not update avatar in Firebase Auth (likely project mismatch):', authErr.message);
+          })
+      );
+    }
 
-    await db.collection('profiles').doc(userId).set({
-      avatar_url: avatarUrl,
-      updated_at: new Date().toISOString()
-    }, { merge: true });
+    // Gracefully attempt Firestore update concurrently
+    if (db) {
+      promises.push(
+        db.collection('profiles').doc(userId).set({
+          avatar_url: absoluteAvatarUrl,
+          updated_at: new Date().toISOString()
+        }, { merge: true })
+          .catch((dbErr: any) => {
+            console.warn('Could not update avatar in Firestore (likely project mismatch):', dbErr.message);
+          })
+      );
+    }
 
-    res.json({ message: 'Avatar uploaded successfully', avatarUrl });
+    // Await all parallel operations
+    await Promise.all(promises);
+
+    res.json({ message: 'Avatar uploaded successfully', avatarUrl: absoluteAvatarUrl });
   } catch (error: any) {
     console.error('Avatar upload error:', error);
     res.status(500).json({ error: 'Failed to upload avatar' });

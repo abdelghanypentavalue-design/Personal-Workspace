@@ -7,8 +7,12 @@
     "backend"
   ],
   "scripts": {
-    "dev": "npm run dev --workspaces --if-present",
+    "dev": "concurrently \"npm run dev -w backend\" \"npm run dev -w frontend\"",
     "build": "npm run build --workspaces --if-present",
+    "start": "concurrently \"npm run start -w backend\" \"npm run preview -w frontend\"",
     "install:all": "npm install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
   }
 }

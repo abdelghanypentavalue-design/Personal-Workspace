@@ -6,7 +6,6 @@ import { format } from 'date-fns';
 import { minutesToHHMM } from '../lib/timeUtils';
 import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { isFirebaseFallback } from '../lib/firebase';
 
 export default function Reports() {
   const { t } = useTranslation();
@@ -16,7 +15,7 @@ export default function Reports() {
 
   useEffect(() => {
     const fetchHistory = async () => {
-      if (token && !isFirebaseFallback) {
+      if (token) {
         setLoading(true);
         try {
           const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';

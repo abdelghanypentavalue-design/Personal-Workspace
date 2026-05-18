@@ -9,7 +9,6 @@ import { useState, useEffect } from 'react';
 import EditTaskModal from '../components/EditTaskModal';
 import { minutesToHHMM } from '../lib/timeUtils';
 import { useAuth } from '../context/AuthContext';
-import { isFirebaseFallback } from '../lib/firebase';
 
 export default function Dashboard() {
   const { t } = useTranslation();
@@ -23,7 +22,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     const fetchTodayPlan = async () => {
-      if (token && !hasPlanToday && !isFirebaseFallback) {
+      if (token && !hasPlanToday) {
         setFetching(true);
         try {
           const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
@@ -103,9 +102,11 @@ export default function Dashboard() {
           {/* Active task card */}
           {currentTask ? (
             <motion.div
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="glass-panel p-6 border-primary/30"
+              layout
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+              className="glass-panel p-6 border-primary/40 shadow-[0_0_30px_rgba(157,78,221,0.15)] relative overflow-hidden"
             >
               <div className="flex items-center gap-2 mb-3">
                 <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
@@ -162,9 +163,12 @@ export default function Dashboard() {
               {tasks.map((task, i) => (
                 <motion.div
                   key={task.id}
+                  layout
                   initial={{ opacity: 0, x: -10 }}
                   animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: i * 0.05 }}
+                  transition={{ delay: i * 0.05, type: 'spring', stiffness: 100 }}
+                  whileHover={{ scale: 1.01 }}
+                  whileTap={{ scale: 0.99 }}
                   className={`flex items-center gap-4 p-3 rounded-xl border transition-colors ${
                     task.isCompleted
                       ? 'border-green-500/30 bg-green-500/5'

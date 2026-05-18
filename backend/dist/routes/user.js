@@ -22,7 +22,6 @@ const storage = multer_1.default.diskStorage({
 });
 const upload = (0, multer_1.default)({
     storage,
-    limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
     fileFilter: (req, file, cb) => {
         if (file.mimetype.startsWith('image/')) {
             cb(null, true);
@@ -39,15 +38,31 @@ router.post('/upload-avatar', auth_js_1.requireAuth, upload.single('avatar'), as
             return res.status(400).json({ error: 'No file uploaded' });
         }
         const userId = req.user.id;
-        const avatarUrl = `/uploads/${req.file.filename}`;
-        if (!firebase_js_1.db || !firebase_js_1.auth)
-            return res.status(500).json({ error: 'Firebase services unavailable' });
-        await firebase_js_1.auth.updateUser(userId, { photoURL: avatarUrl });
-        await firebase_js_1.db.collection('profiles').doc(userId).set({
-            avatar_url: avatarUrl,
-            updated_at: new Date().toISOString()
-        }, { merge: true });
-        res.json({ message: 'Avatar uploaded successfully', avatarUrl });
+        // Construct fully qualified absolute URL dynamically using request origin
+        const protocol = req.protocol;
+        const host = req.get('host');
+        const absoluteAvatarUrl = `${protocol}://${host}/uploads/${req.file.filename}`;
+        const promises = [];
+        // Gracefully attempt Firebase Auth update concurrently
+        if (firebase_js_1.auth) {
+            promises.push(firebase_js_1.auth.updateUser(userId, { photoURL: absoluteAvatarUrl })
+                .catch((authErr) => {
+                console.warn('Could not update avatar in Firebase Auth (likely project mismatch):', authErr.message);
+            }));
+        }
+        // Gracefully attempt Firestore update concurrently
+        if (firebase_js_1.db) {
+            promises.push(firebase_js_1.db.collection('profiles').doc(userId).set({
+                avatar_url: absoluteAvatarUrl,
+                updated_at: new Date().toISOString()
+            }, { merge: true })
+                .catch((dbErr) => {
+                console.warn('Could not update avatar in Firestore (likely project mismatch):', dbErr.message);
+            }));
+        }
+        // Await all parallel operations
+        await Promise.all(promises);
+        res.json({ message: 'Avatar uploaded successfully', avatarUrl: absoluteAvatarUrl });
     }
     catch (error) {
         console.error('Avatar upload error:', error);

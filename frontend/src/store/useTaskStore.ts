@@ -41,12 +41,13 @@ interface TaskState {
 }
 
 const syncTaskUpdate = async (planId: string, taskIndex: number, updates: any) => {
-  if (isFirebaseFallback) return;
-  
   try {
-    const user = firebaseAuth?.currentUser;
-    if (!user) return;
-    const token = await user.getIdToken();
+    let token = 'mock-token';
+    if (!isFirebaseFallback) {
+      const user = firebaseAuth?.currentUser;
+      if (!user) return;
+      token = await user.getIdToken();
+    }
     const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
     
     await fetch(`${backendUrl}/api/tasks/${planId}/tasks/${taskIndex}`, {
@@ -175,15 +176,16 @@ export const useTaskStore = create<TaskState>()(
           };
         });
 
-        if (isFirebaseFallback) return;
-
         const state = get();
         if (state.currentPlan) {
           (async () => {
             try {
-              const user = firebaseAuth?.currentUser;
-              if (!user) return;
-              const token = await user.getIdToken();
+              let token = 'mock-token';
+              if (!isFirebaseFallback) {
+                const user = firebaseAuth?.currentUser;
+                if (!user) return;
+                token = await user.getIdToken();
+              }
               const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3000';
               
               await fetch(`${backendUrl}/api/tasks/save-plan`, {
